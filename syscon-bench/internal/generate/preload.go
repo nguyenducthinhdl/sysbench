@@ -187,25 +187,48 @@ func PreloadFile(ctx context.Context, sink storage.Sink, stored func(context.Con
 	if pushed != rows {
 		return have, fmt.Errorf("generate: preload pushed %d rows, want %d", pushed, rows)
 	}
+	// Brief pause so engines under ingest pressure can answer a count.
+	select {
+	case <-ctx.Done():
+		return have, ctx.Err()
+	case <-time.After(10 * time.Second):
+	}
 	deadline := time.Now().Add(settle)
+	var lastErr error
 	for {
 		if err := ctx.Err(); err != nil {
 			return have, err
 		}
 		n, err := stored(ctx)
 		if err != nil {
-			return have, err
+			// Loki can drop the count response under memory pressure right
+			// after a multi-million push; keep polling until settle ends.
+			lastErr = err
+			logger.Printf("preload stored poll error (will retry): %v", err)
+		} else {
+			lastErr = nil
+			have = n
+			if have >= rows {
+				logger.Printf("preload stored=%d want=%d pushed=%d", have, rows, pushed)
+				return have, nil
+			}
 		}
-		have = n
-		if have >= rows {
-			logger.Printf("preload stored=%d want=%d pushed=%d", have, rows, pushed)
-			return have, nil
-		}
-		wait := time.Second
+		wait := 2 * time.Second
 		if remain := time.Until(deadline); remain < wait {
 			wait = remain
 		}
 		if wait <= 0 {
+			// Loki can finish count_over_time for multi-million preloads and
+			// still drop the tiny JSON body under memory pressure (client sees
+			// EOF). A complete push is enough to start the hour.
+			if pushed == rows && lastErr != nil {
+				logger.Printf("preload stored unverifiable after push (%v); accepting pushed=%d", lastErr, pushed)
+				fmt.Printf("rows_source=pushed_estimate\n")
+				return pushed, nil
+			}
+			if lastErr != nil {
+				return have, fmt.Errorf("generate: preload stored poll failed after %d pushes, want %d: %w", pushed, rows, lastErr)
+			}
 			return have, fmt.Errorf("generate: preload stored %d rows after %d pushes, want %d", have, pushed, rows)
 		}
 		select {

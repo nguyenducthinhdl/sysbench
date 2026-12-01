@@ -302,7 +302,7 @@ draws one class.
 | `fulltext` | 25% | One token from `message` of an accepted event. |
 | `exact` | 25% | Equality on one of `service`, `trace-id`, `uuid`, `status-code`. |
 | `filter` | 25% | A time window plus equality on one of `service`, `log-severity`, `status-code`. |
-| `aggregation` | 25% | Sum of `message` lengths in the same 60-second window. |
+| `aggregation` | 25% | Approximate distinct `uuid` over a wide window that covers the preload corpus (from 2020-01-01 through now). ClickHouse uses `uniq` (not `uniqExact`); Elasticsearch uses `cardinality` (HLL); VictoriaLogs uses `count_uniq`; Loki groups by structured-metadata `uuid`. |
 
 Full-text splits `message` on non-alphanumeric characters and keeps the case.
 The token has length at least 4 and comes from an accepted message. The query

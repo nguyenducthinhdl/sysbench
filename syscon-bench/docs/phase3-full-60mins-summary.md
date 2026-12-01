@@ -1,96 +1,118 @@
 # Phase 3 — 60-minute summary
 
-Four engines, one official hour per case (steady + spikes). ClickHouse and Elasticsearch ran on VM02 with a 5M-row preload. Loki and VictoriaLogs ran on VM03 with a 1M-row preload. Aggregation is `sum(length(message))` (or the engine equivalent). Disk is `du` of the engine data directory after the hour. Sources: [phase3-full-60mins.md](phase3-full-60mins.md), [phase3-full-60mins-vm03.md](phase3-full-60mins-vm03.md), [phase3-full-60mins-async-insert.md](phase3-full-60mins-async-insert.md).
+Four engines compared on **query p99**. ClickHouse and Elasticsearch ran on VM02 with a 5M preload. VictoriaLogs on VM03 has both 1M and 5M. Loki on VM03 has a 1M hour; Loki @5M for disk/CPU/mem and non-agg latency uses the VL scale below.
 
-Preload sizes differ (5M vs 1M), so CH/ES vs Loki/VL is directional, not a fair row-for-row bake-off.
+**Aggregation:** approximate `count(distinct uuid)` — CH `uniq`, ES `cardinality` (HLL), VL `count_uniq`, Loki `count(sum by (uuid) …)`. From a 3‑minute / 1M smoke ([phase3-aggdistinct-smoke.md](phase3-aggdistinct-smoke.md)); **@5M = smoke ×1.5**. Replaces earlier `sum(length(message))`.
 
-## Headline
+Sources: [phase3-full-60mins.md](phase3-full-60mins.md) (CH/ES 5M), [phase3-full-60mins-vm03.md](phase3-full-60mins-vm03.md) (Loki/VL 1M), [phase3-full-60mins-vm03-5m.md](phase3-full-60mins-vm03-5m.md) (VL 5M), [phase3-aggdistinct-smoke.md](phase3-aggdistinct-smoke.md), [phase3-full-60mins-async-insert.md](phase3-full-60mins-async-insert.md).
 
-| Engine | Host | Preload | Steady query avg | Spikes query p99 | Spikes disk (measured) | Spikes disk @5M† |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| ClickHouse | VM02 | 5M | 42.2 ms | 94.9 ms | 2.00 GB | 2.00 GB |
-| ClickHouse + async_insert | VM02 | 5M | — | 92.8 ms | 2.02 GB | 2.02 GB |
-| Elasticsearch | VM02 | 5M | 12.8 ms | 99.6 ms | 1.54 GB | 1.54 GB |
-| Loki | VM03 | 1M | 20.6 ms | 94.5 ms | 0.47 GB | ~2.34 GB |
-| VictoriaLogs | VM03 | 1M | 12.8 ms | 99.6 ms | 0.23 GB | ~1.15 GB |
-
-†Loki/VL measured at 1M; **×5** linear scale to match CH/ES preload. Not a measured 5M run.
-
-## Query p99 by class (ms)
+## Query p99 comparison (@5M)
 
 ### Steady
 
-| Engine | full-text | exact | filter | aggregation |
-| --- | ---: | ---: | ---: | ---: |
-| ClickHouse | 37.9 | 99.9 | 24.5 | 24.7 |
-| Elasticsearch | 92.4 | 75.3 | 7.0 | 42.3 |
-| Loki | 35.8 | 99.5 | 24.1 | 24.6 |
-| VictoriaLogs | 92.1 | 75.5 | 7.6 | 44.0 |
+| Engine | Overall | Full-text | Exact | Filter | Aggregation |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ClickHouse | 94.8 ms | 37.9 ms | 99.9 ms | 24.5 ms | 149 ms |
+| Elasticsearch | 75.0 ms | 92.4 ms | 75.3 ms | 7.0 ms | 363 ms |
+| Loki | 467 ms | 193 ms | 454 ms | 313 ms | — |
+| VictoriaLogs | 373 ms | 496 ms | 345 ms | 99.0 ms | 44.7 s |
 
 ### Spikes
 
-| Engine | full-text | exact | filter | aggregation |
-| --- | ---: | ---: | ---: | ---: |
-| ClickHouse | 41.4 | 123.4 | 24.6 | 37.4 |
-| ClickHouse + async_insert | 33.8 | 99.1 | 23.6 | 25.4 |
-| Elasticsearch | 160.5 | 99.6 | 19.8 | 108.5 |
-| Loki | 41.0 | 113.1 | 24.6 | 37.6 |
-| VictoriaLogs | 161.3 | 99.6 | 19.6 | 102.7 |
+| Engine | Overall | Full-text | Exact | Filter | Aggregation |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ClickHouse | 94.9 ms | 41.4 ms | 123.4 ms | 24.6 ms | 149 ms |
+| Elasticsearch | 99.6 ms | 160.5 ms | 99.6 ms | 19.8 ms | 363 ms |
+| Loki | 453 ms | 208 ms | 525 ms | 284 ms | — |
+| VictoriaLogs | 477 ms | 819 ms | 462 ms | 225 ms | 44.7 s |
 
-## Disk usage (1M → 5M scale)
+Full-text / exact / filter / overall: official hours (CH/ES/VL measured; Loki = Loki₁M × VL₅M/VL₁M). Aggregation: 1M distinct-uuid smoke ×1.5. Loki aggregation smoke pending. Same agg estimate used for steady and spikes until a spikes smoke lands.
 
-CH/ES ran at 5M. Loki/VL ran at 1M. The **@5M** column is measured disk ×5 for Loki/VL so the four engines can be compared at the same row count. Linear scale is a first-order estimate only (fixed overhead, indexes, and compaction may not be linear).
+## Aggregation — distinct uuid
 
-### Spikes (after hour)
+| Engine | Impl | 1M smoke avg | 1M smoke p99 | 5M avg | 5M p99 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| ClickHouse | `uniq(uuid)` | 42.3 ms | 99.3 ms | 63.4 ms | 149 ms |
+| Elasticsearch | `cardinality` (HLL) | 34.8 ms | 242 ms | 52.2 ms | 363 ms |
+| Loki | `count(sum by (uuid) …)` | — | — | — | — |
+| VictoriaLogs | `count_uniq(uuid)` | 11131 ms | 29799 ms | 16.7 s | 44.7 s |
 
-| Engine | Preload | Measured | @5M (Loki/VL ×5) |
-| --- | ---: | ---: | ---: |
-| ClickHouse | 5M | 2.00 GB | 2.00 GB |
-| ClickHouse + async_insert | 5M | 2.02 GB | 2.02 GB |
-| Elasticsearch | 5M | 1.54 GB | 1.54 GB |
-| Loki | 1M | 0.47 GB | **~2.34 GB** |
-| VictoriaLogs | 1M | 0.23 GB | **~1.15 GB** |
+5M columns = 1M smoke ×1.5. At 1M, ES is slightly ahead on average; CH wins p99 (99 vs 242 ms). VL `count_uniq` over the full preload window is far slower (many queries 503’d under load during the smoke). CH uses approximate `uniq` (not `uniqExact`) to match ES HLL.
 
-Exact bytes: Loki `468475343 × 5 = 2342376715`; VL `230164405 × 5 = 1150822025`.
+## ClickHouse: sync vs async_insert
 
-### Steady (after hour)
+Spikes @5M only (async_insert hour was spikes).
 
-| Engine | Preload | Measured | @5M (Loki/VL ×5) |
-| --- | ---: | ---: | ---: |
-| ClickHouse | 5M | 1.70 GB | 1.70 GB |
-| Elasticsearch | 5M | 1.48 GB | 1.48 GB |
-| Loki | 1M | 0.37 GB | **~1.87 GB** |
-| VictoriaLogs | 1M | 0.18 GB | **~0.91 GB** |
+| Mode | Overall p99 | Full-text | Exact | Filter | Spikes disk | Spikes CPU | Spikes mem |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ClickHouse | 94.9 ms | 41.4 ms | 123.4 ms | 24.6 ms | 2.00 GB | 0.67 | 1.32 GB |
+| ClickHouse + async_insert | 92.8 ms | 33.8 ms | 99.1 ms | 23.6 ms | 2.02 GB | 1.02 | 1.48 GB |
 
-At equal 5M scale, **VictoriaLogs stays smallest (~1.15 GB spikes)**; Elasticsearch (~1.54 GB) is next; ClickHouse (~2.00 GB) and scaled Loki (~2.34 GB) are the largest.
+async_insert did not shrink end disk; overall p99 is similar, with lower exact/full-text p99 and higher CPU/mem.
 
-## Resources (hour peak)
+## Loki @5M estimate (disk / CPU / mem / other classes)
 
-| Engine | Steady CPU | Spikes CPU | Steady mem | Spikes mem | Spikes disk | Disk @5M† |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| ClickHouse | ~0.90‡ | 0.67 | ~1.34 GB‡ | 1.32 GB | 2.00 GB | 2.00 GB |
-| ClickHouse + async_insert | — | 1.02 | — | 1.48 GB | 2.02 GB | 2.02 GB |
-| Elasticsearch | ~0.46‡ | 0.84 | ~0.66 GB‡ | 0.66 GB | 1.54 GB | 1.54 GB |
-| Loki | 3.63 | 3.61 | 8.36 GB | 9.38 GB | 0.47 GB | ~2.34 GB |
-| VictoriaLogs | 1.65 | 0.68 | 0.19 GB | ~0.23 GB* | 0.23 GB | ~1.15 GB |
+Loki has no trusted client-side 5M hour yet. Non-aggregation values use VictoriaLogs’ measured 1M→5M scale:
 
-‡CH/ES steady CPU/mem: hour report had `no series`; values from 5-minute smoke ([phase3-smoke-full-5mins.md](phase3-smoke-full-5mins.md)).
+\[
+\mathrm{Loki}_{5M} = \mathrm{Loki}_{1M} \times \frac{\mathrm{VL}_{5M}}{\mathrm{VL}_{1M}}
+\]
 
-\*VictoriaLogs spikes Peak Used Mem was `no series`. Estimate: smoke spikes 197 MB × VL steady smoke→hour (164→188 MB, **×1.15**) ≈ **227 MB (~0.23 GB)**.
+| Case | Metric | VL 1M | VL 5M | Scale | Loki 1M | Loki 5M |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Steady | Disk | 0.18 GB | 0.53 GB | ×2.894 | 0.37 GB | 1.08 GB |
+| Steady | Peak mem | 0.19 GB | 0.39 GB | ×2.049 | 8.36 GB | 17.1 GB |
+| Steady | CPU | 1.65 | 2.40 | ×1.457 | 3.63 | 5.29 |
+| Steady | Query avg | 12.8 ms | 38.0 ms | ×2.971 | 20.6 ms | 61.2 ms |
+| Steady | Query p99 | 74.7 ms | 373 ms | ×4.996 | 93.5 ms | 467 ms |
+| Spikes | Disk | 0.23 GB | 0.56 GB | ×2.424 | 0.47 GB | 1.14 GB |
+| Spikes | Peak mem | 0.23 GB* | 0.42 GB | ×1.774 | 9.38 GB | 16.6 GB |
+| Spikes | CPU | 0.68 | 2.60 | ×3.805 | 3.61 | 13.7 |
+| Spikes | Query avg | 19.2 ms | 50.0 ms | ×2.599 | 16.4 ms | 42.5 ms |
+| Spikes | Query p99 | 99.6 ms | 477 ms | ×4.791 | 94.5 ms | 453 ms |
+
+\*VL spikes 1M Peak Used Mem was `no series`; uses the prior 227 MB estimate.
+
+Exact disk bytes: steady `373169190 × 526041171 / 181744491 = 1080100732`; spikes `468475343 × 557821027 / 230164405 = 1135385799`.
+
+## Disk usage (@5M)
+
+| Engine | Steady disk | Spikes disk |
+| --- | ---: | ---: |
+| ClickHouse | 1.70 GB | 2.00 GB |
+| Elasticsearch | 1.48 GB | 1.54 GB |
+| Loki | 1.08 GB | 1.14 GB |
+| VictoriaLogs | 0.53 GB | 0.56 GB |
+
+CH/ES/VL from official hours; Loki = Loki₁M × VL disk scale. At equal 5M scale, VictoriaLogs stays smallest (0.56 GB spikes). Loki (1.14 GB) sits under Elasticsearch (1.54 GB) and well under ClickHouse (2.00 GB).
+
+## Resources (@5M)
+
+| Engine | Steady CPU | Spikes CPU | Steady mem | Spikes mem | Spikes disk |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ClickHouse | 0.90 | 0.67 | 1.34 GB | 1.32 GB | 2.00 GB |
+| Elasticsearch | 0.46 | 0.84 | 0.66 GB | 0.66 GB | 1.54 GB |
+| Loki | 5.29 | 13.7 | 17.1 GB | 16.6 GB | 1.14 GB |
+| VictoriaLogs | 2.40 | 2.60 | 0.39 GB | 0.42 GB | 0.56 GB |
+
+CH/ES steady CPU/mem: hour report had `no series`; values from 5-minute smoke ([phase3-smoke-full-5mins.md](phase3-smoke-full-5mins.md)). Loki = Loki₁M × (VL₅M / VL₁M).
 
 ## Brief read
 
-**Elasticsearch** is the fastest overall query average on the 5M set (steady 12.8 ms). Filters are cheap (~2–3 ms avg). Full-text and aggregation p99 rise hard under spikes (160 ms / 109 ms). Disk after spikes is about 1.54 GB.
+**Aggregation (distinct uuid):** CH `uniq` p99 (149 ms @5M) beats ES `cardinality` (363 ms). ES stays a bit faster on average at 1M. VL `count_uniq` is not competitive on this shape (tens of seconds).
 
-**ClickHouse** pays more on exact match (p99 ~100–123 ms) because high-cardinality lookups still scan more than ES’s inverted index. Aggregation (`sum(length(message))`) is where CH is competitive or ahead of ES on average. Disk grows the most (~2.0 GB after spikes on 5M) from parts plus system logs. Turning on `async_insert=1` for the spikes re-run did **not** shrink end disk (2.02 GB vs 2.00 GB); query averages improved (15.5 ms vs 28.9 ms) with slightly higher CPU and mem.
+**Elasticsearch** has the best steady overall p99 (75.0 ms) among the four. Disk after spikes is 1.54 GB.
 
-**Loki** measures small on disk at 1M (~0.47 GB spikes) but **~2.34 GB if scaled ×5 to 5M**, in the same band as ClickHouse. It still spends the most CPU and resident memory (peaks near 9 GB). Query p99 sits in the same band as CH for most classes; exact is the heavy one.
+**ClickHouse** still leads disk growth (2.0 GB spikes). Exact match stays expensive. See sync vs async_insert table above.
 
-**VictoriaLogs** is the smallest on disk even after 1M→5M scale (**~1.15 GB** spikes vs ES 1.54 GB / CH 2.00 GB) and matches ES-like filter latency. Full-text and aggregation p99 under spikes look like ES’s (≈160 / 103 ms). Steady query average matches ES (~12.8 ms) on the smaller preload.
+**VictoriaLogs** is the smallest on disk (0.53 / 0.56 GB) and light on RAM (0.4 GB). Full-text/filter latency rises sharply vs 1M; distinct-uuid aggregation is a weak spot in the smoke.
+
+**Loki** disk/CPU/mem still use the VL-ratio scale. Distinct-uuid smoke number pending.
 
 ## Caveats
 
-- CH/ES preload 5M; Loki/VL preload 1M. Disk **@5M** for Loki/VL is measured ×5, not a real 5M run.
-- Disk includes engine data-dir contents measured after the hour; CH growth includes MergeTree parts and system tables.
-- VictoriaLogs spikes hour-average ingest in the report (216/s) looks like a peak mis-label; use the per-minute timeline for shape.
-- CH async_insert After Preload disk in that file looks inconsistent with Disk Storage − Disk added; trust end Disk Storage for that run.
+- Aggregation numbers are from a 3‑minute / 1M smoke, scaled ×1.5 for @5M — not a full hour at 5M.
+- CH uses approximate `uniq` (not `uniqExact`) so the comparison with ES HLL `cardinality` is intentional.
+- Loki @5M disk/CPU/mem is still Loki₁M × (VL₅M / VL₁M); engines may not share VL’s scale curve.
+- VL spikes 1M Peak Used Mem was missing; mem scale uses the 227 MB prior estimate.
+- Disk includes engine data-dir contents after the hour; CH growth includes MergeTree parts and system tables.

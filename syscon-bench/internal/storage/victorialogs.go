@@ -163,7 +163,7 @@ func victoriaQuery(q Query) (url.Values, error) {
 		if q.From.IsZero() || !q.From.Before(q.To) {
 			return nil, fmt.Errorf("victorialogs: aggregation window is empty")
 		}
-		form.Set("query", "* | stats sum(len(message)) as hits")
+		form.Set("query", "* | stats count_uniq(uuid) as hits")
 		form.Set("start", q.From.UTC().Format(time.RFC3339Nano))
 		form.Set("end", q.To.UTC().Format(time.RFC3339Nano))
 		return form, nil

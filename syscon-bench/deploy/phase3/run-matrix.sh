@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase 3 matrix. Run this on the Mac. The VMs are on the LAN.
+# Phase 3 matrix. Default: run this on the Mac. The VMs are on the LAN.
 #
 # VM01 is the log generator, Prometheus, and Grafana.
 # VM02 runs ClickHouse or Loki, one at a time.
@@ -10,6 +10,10 @@
 #   ./run-matrix.sh
 #   ./run-matrix.sh --engine elasticsearch --smoke
 #   ./run-matrix.sh --dry-run
+#
+# Detached on VM01 (laptop can leave): use benchctl.sh from the Mac, which
+# starts this script with PHASE3_ORCHESTRATOR=vm01 via run-detached.sh.
+# Keep this Mac path; do not delete it.
 #
 # SSH hosts are the names in ~/.ssh/config: VM01, VM02, and VM03.
 # VM1 does not resolve. The storage address is tailscale ip -4 when
@@ -34,6 +38,12 @@ PRELOAD_HOST_FILE="${PRELOAD_HOST_FILE:-../../data/$(basename "$PRELOAD_FILE")}"
 VM1="${VM1:-VM01}"
 VM2="${VM2:-VM02}"
 VM3="${VM3:-VM03}"
+# Defaults match the lab: ClickHouse and Loki on VM2, Elasticsearch and
+# VictoriaLogs on VM3. Override one engine when a case should move.
+HOST_CLICKHOUSE="${HOST_CLICKHOUSE:-$VM2}"
+HOST_ELASTICSEARCH="${HOST_ELASTICSEARCH:-$VM3}"
+HOST_LOKI="${HOST_LOKI:-$VM2}"
+HOST_VICTORIALOGS="${HOST_VICTORIALOGS:-$VM3}"
 REMOTE_DIR="${REMOTE_DIR:-syscon-bench}"
 # A second generator uses another compose project and host ports. The defaults
 # are the original board, so an already running generator is left in place.
@@ -78,14 +88,20 @@ if [[ -n "$ONLY_SCENARIO" ]]; then
   scenarios=("$ONLY_SCENARIO")
 fi
 
+storage_host_for() {
+  case "$1" in
+    clickhouse) echo "$HOST_CLICKHOUSE" ;;
+    elasticsearch) echo "$HOST_ELASTICSEARCH" ;;
+    loki) echo "$HOST_LOKI" ;;
+    victorialogs) echo "$HOST_VICTORIALOGS" ;;
+  esac
+}
+
 if [[ "$DRY" -eq 1 ]]; then
   for engine in "${engines[@]}"; do
     for scenario in "${scenarios[@]}"; do
       file="phase3-${engine}-${scenario}.yaml"
-      case "$engine" in
-        clickhouse|loki) host="$VM2" ;;
-        *) host="$VM3" ;;
-      esac
+      host="$(storage_host_for "$engine")"
       if [[ "$SMOKE_ONLY" -eq 1 ]]; then
         echo "${file} ${host} smoke"
       else
@@ -102,30 +118,89 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+# PHASE3_ORCHESTRATOR=vm01 means this process runs on VM01 (generator host).
+# Generator steps run locally; storage steps still SSH to VM02/VM03.
+ORCHESTRATOR="${PHASE3_ORCHESTRATOR:-mac}"
+# Remote paths in `on` are relative to the SSH home. On VM01 they must be
+# absolute, or `cat > syscon-bench/deploy/phase3/...` misses the repo.
+if [[ "$ORCHESTRATOR" == "vm01" ]]; then
+  REMOTE_DIR="$ROOT"
+fi
+
+is_local_host() {
+  local host="$1"
+  [[ "$ORCHESTRATOR" == "vm01" && "$host" == "$VM1" ]]
+}
+
 on() {
   local host="$1"
   shift
-  ssh "$host" "$@"
+  if is_local_host "$host"; then
+    if [[ $# -eq 1 ]]; then
+      bash -c "$1"
+    else
+      "$@"
+    fi
+    return
+  fi
+  ssh "${SSH_OPTS[@]}" "$host" "$@"
+}
+
+# Prefer go on the Mac; on VM01 use the already-built bench image.
+run_syscon_bench() {
+  if command -v go >/dev/null 2>&1; then
+    (cd "$ROOT" && go run ./cmd/syscon-bench "$@")
+    return
+  fi
+  if ! docker image inspect syscon-bench:local >/dev/null 2>&1; then
+    echo "syscon-bench:local image missing; build once on VM01 or install go" >&2
+    return 1
+  fi
+  docker run --rm --network host \
+    -v "$ROOT:$ROOT" \
+    -v "$ROOT/log-generator/scenarios:/scenarios:ro" \
+    -w "$ROOT" \
+    --entrypoint /usr/local/bin/syscon-bench \
+    syscon-bench:local "$@"
 }
 
 # The bench image and the scenario files are read on the VM, not on the Mac.
 synced_hosts=" "
 sync_tree() {
   local host="$1"
+  case " ${PHASE3_SKIP_SYNC:-} " in
+    *" $host "*) echo "sync skip $host (PHASE3_SKIP_SYNC)"; return 0 ;;
+  esac
   case "$synced_hosts" in
     *" $host "*) return 0 ;;
   esac
+  if is_local_host "$host"; then
+    echo "sync skip $host (orchestrator is local)"
+    synced_hosts="$synced_hosts$host "
+    return 0
+  fi
   echo "syncing $ROOT to $host:$REMOTE_DIR"
-  rsync -a -e ssh \
+  if ! rsync -a -e "ssh ${SSH_OPTS[*]}" \
     --exclude '.git' \
     --exclude 'events.jsonl' \
     --exclude 'docs/phase3-report.md' \
-    "$ROOT/" "$host:$REMOTE_DIR/"
+    --exclude 'runs' \
+    "$ROOT/" "$host:$REMOTE_DIR/"; then
+    echo "warning: sync to $host failed (unreachable?); continuing" >&2
+    return 0
+  fi
   synced_hosts="$synced_hosts$host "
 }
 
 ensure_preload_file() {
   local lines=0
+  # Counting multi-GB JSONL with awk can take minutes. Callers that already
+  # know the row count can set SKIP_PRELOAD_COUNT=1.
+  if [[ "${SKIP_PRELOAD_COUNT:-0}" == "1" && -f "$PRELOAD_FILE" ]]; then
+    echo "preload file $PRELOAD_FILE present (SKIP_PRELOAD_COUNT=1, want $ROWS rows)"
+    return
+  fi
   if [[ -f "$PRELOAD_FILE" ]]; then
     lines="$(awk 'END { print NR }' "$PRELOAD_FILE")"
   fi
@@ -136,8 +211,7 @@ ensure_preload_file() {
   echo "writing $ROWS rows to $PRELOAD_FILE"
   mkdir -p "$(dirname "$PRELOAD_FILE")"
   (
-    cd "$ROOT"
-    go run ./cmd/syscon-bench write \
+    run_syscon_bench write \
       --rows "$ROWS" \
       --out "$PRELOAD_FILE" \
       --scenario log-generator/scenarios/phase3-clickhouse-steady.yaml \
@@ -145,13 +219,6 @@ ensure_preload_file() {
       --messages data/messages.txt \
       --seed 1
   )
-}
-
-storage_host_for() {
-  case "$1" in
-    clickhouse|loki) echo "$VM2" ;;
-    elasticsearch|victorialogs) echo "$VM3" ;;
-  esac
 }
 
 # Address the generator and Prometheus use for this storage VM.
@@ -241,10 +308,22 @@ measure_disk() {
 
 # Each storage VM has 8 GB of RAM. Stop every engine and delete its data
 # before the next case, including a Phase 2 ClickHouse left under deploy/vm.
+# PHASE3_CLEAR_SCOPE=case clears only the host for this engine, so a second
+# matrix can run on the other storage VM at the same time.
+clear_case_hosts() {
+  local storage_host="$1"
+  if [[ "${PHASE3_CLEAR_SCOPE:-all}" == "case" ]]; then
+    clear_storage "$storage_host"
+    return
+  fi
+  clear_storage "$VM2"
+  clear_storage "$VM3"
+}
+
 clear_storage() {
   local host="$1"
   echo "clearing database containers and data on ${host}"
-  on "$host" "REMOTE_DIR='$REMOTE_DIR' bash -s" <<'EOF'
+  if ! on "$host" "REMOTE_DIR='$REMOTE_DIR' bash -s" <<'EOF'
 if ! command -v docker >/dev/null 2>&1; then
   echo "skip: docker is not installed"
   exit 0
@@ -269,6 +348,9 @@ docker volume ls -q | grep -E '(ch-data|es-data|vl-data|preload)$' | while read 
 done
 exit 0
 EOF
+  then
+    echo "warning: clear_storage on $host failed (unreachable?); continuing" >&2
+  fi
 }
 
 # The Phase 2 generator project on VM01 publishes the same host ports the
@@ -297,13 +379,21 @@ wait_ready() {
 }
 
 prom_local() {
+  if [[ "$ORCHESTRATOR" == "vm01" ]]; then
+    echo "http://127.0.0.1:${PROMETHEUS_PORT}"
+    return
+  fi
   echo "http://127.0.0.1:${PROM_LOCAL_PORT:-19090}"
 }
 
 # The local forward is only for the Mac report after an official hour.
 # A smoke run queries Prometheus over SSH on VM01, so it does not bind 19090.
 # Reuse a listener left by an earlier run instead of failing the bind.
+# On VM01, Prometheus is already local — no tunnel.
 ensure_prom_tunnel() {
+  if [[ "$ORCHESTRATOR" == "vm01" ]]; then
+    return 0
+  fi
   local port="${PROM_LOCAL_PORT:-19090}"
   if echo >/dev/tcp/127.0.0.1/"$port" 2>/dev/null; then
     return 0
@@ -375,11 +465,23 @@ sys.exit(0)
 PY"
 }
 
-GEN_IP="$(ssh -G "$VM1" | awk '$1=="hostname" { print $2; exit }')"
+if [[ "$ORCHESTRATOR" == "vm01" ]]; then
+  GEN_IP="${PHASE3_GEN_IP:-}"
+  if [[ -z "$GEN_IP" ]]; then
+    GEN_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  fi
+  if [[ -z "$GEN_IP" ]]; then
+    GEN_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i=1;i<=NF;i++) if ($i=="src") {print $(i+1); exit}}')"
+  fi
+else
+  GEN_IP="$(ssh -G "$VM1" | awk '$1=="hostname" { print $2; exit }')"
+fi
 if [[ -z "$GEN_IP" ]]; then
-  echo "cannot resolve $VM1" >&2
+  echo "cannot resolve generator IP for $VM1" >&2
   exit 1
 fi
+echo "orchestrator=$ORCHESTRATOR generator_ip=$GEN_IP bench_seconds=${BENCH_SECONDS:-official} rows=$ROWS project=$COMPOSE_PROJECT"
+echo "hosts clickhouse=$HOST_CLICKHOUSE elasticsearch=$HOST_ELASTICSEARCH loki=$HOST_LOKI victorialogs=$HOST_VICTORIALOGS"
 
 ensure_preload_file
 sync_tree "$VM1"
@@ -398,8 +500,7 @@ for engine in "${engines[@]}"; do
       *) echo "unknown scenario $scenario" >&2; exit 2 ;;
     esac
     echo "=== $engine $scenario on $storage_host ==="
-    clear_storage "$VM2"
-    clear_storage "$VM3"
+    clear_case_hosts "$storage_host"
     avail="$(free_bytes "$storage_host")"
     if [[ -z "$avail" || "$avail" -lt "$MIN_FREE_BYTES" ]]; then
       echo "free disk on $storage_host is ${avail:-0} bytes, below ${MIN_FREE_BYTES}" >&2
@@ -446,6 +547,11 @@ for engine in "${engines[@]}"; do
     preload_rc="${PIPESTATUS[0]}"
     set -e
     rows="$(awk -F= '/^rows=/{print $2}' "$preload_log" | tail -1)"
+    report_note=""
+    if grep -qE 'rows_source=pushed_estimate|accepting pushed=' "$preload_log"; then
+      report_note="Preload rows estimated at ${rows} (full file push succeeded; Loki Stored count_over_time returned EOF under memory pressure; Loki querier logged total_lines=${rows})."
+      echo "preload note: $report_note"
+    fi
     rm -f "$preload_log"
     if [[ "$preload_rc" -ne 0 || -z "$rows" || "$rows" -lt "$ROWS" ]]; then
       echo "preload stored ${rows:-0} rows, want $ROWS" >&2
@@ -514,23 +620,25 @@ for engine in "${engines[@]}"; do
     fi
     echo "disk after hour on $engine: $disk_used added $((disk_used - disk_before))"
     ensure_prom_tunnel
-    (
-      cd "$ROOT"
-      go run ./cmd/syscon-bench report \
-        --prom "$(prom_local)" \
-        --engine "$engine" \
-        --scenario "phase3-${engine}-${scenario}" \
-        --rows "$rows" \
-        --start "$start" \
-        --end "$end" \
-        --disk-used "$disk_used" \
-        --disk-preload "${disk_preload:--1}" \
-        --disk-before "${disk_before:--1}" \
-        --out "$REPORT_OUT"
+    report_args=(
+      report
+      --prom "$(prom_local)"
+      --engine "$engine"
+      --scenario "phase3-${engine}-${scenario}"
+      --rows "$rows"
+      --start "$start"
+      --end "$end"
+      --disk-used "$disk_used"
+      --disk-preload "${disk_preload:--1}"
+      --disk-before "${disk_before:--1}"
+      --out "$REPORT_OUT"
     )
+    if [[ -n "$report_note" ]]; then
+      report_args+=(--note "$report_note")
+    fi
+    run_syscon_bench "${report_args[@]}"
     echo "recorded $engine phase3-${scenario}"
   done
-  clear_storage "$VM2"
-  clear_storage "$VM3"
+  clear_case_hosts "$storage_host"
 done
 

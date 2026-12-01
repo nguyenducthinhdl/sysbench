@@ -31,6 +31,8 @@ const (
 	QueryFullText    QueryClass = "fulltext"
 	QueryExact       QueryClass = "exact"
 	QueryFilter      QueryClass = "filter"
+	// QueryAggregation is count(distinct uuid) over a wide window that covers
+	// the preload corpus (not sum(length(message))).
 	QueryAggregation QueryClass = "aggregation"
 )
 

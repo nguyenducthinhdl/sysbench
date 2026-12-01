@@ -107,7 +107,7 @@ func TestClickHousePushAndSearch(t *testing.T) {
 	if !strings.Contains(queries[2], "service = {svc:String}") || strings.Contains(queries[2], "toString") || !strings.Contains(params[2], "param_svc=checkout") || !strings.Contains(params[2], "param_t_from=") {
 		t.Fatalf("filter %s %s", queries[2], params[2])
 	}
-	if !strings.Contains(queries[3], "sum(length(message))") || strings.Contains(queries[3], "toString") {
+	if !strings.Contains(queries[3], "uniq(uuid)") || strings.Contains(queries[3], "uniqExact") || strings.Contains(queries[3], "toString") {
 		t.Fatalf("aggregation %s", queries[3])
 	}
 	if _, err := ch.Search(context.Background(), Query{Class: QueryExact, Field: "message", Value: "x"}); err == nil {

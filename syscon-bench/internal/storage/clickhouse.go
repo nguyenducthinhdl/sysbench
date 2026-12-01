@@ -269,7 +269,8 @@ func clickHouseSQL(q Query) (string, map[string]string, error) {
 		}
 		params["param_t_from"] = q.From.UTC().Format("2006-01-02 15:04:05.000")
 		params["param_t_to"] = q.To.UTC().Format("2006-01-02 15:04:05.000")
-		sql := "SELECT sum(length(message)) AS hits FROM syscon.logs WHERE time >= {t_from:DateTime64(3)} AND time < {t_to:DateTime64(3)} FORMAT JSON"
+		// uniq is approximate (like ES cardinality / HLL); uniqExact would be unfairly heavier.
+		sql := "SELECT uniq(uuid) AS hits FROM syscon.logs WHERE time >= {t_from:DateTime64(3)} AND time < {t_to:DateTime64(3)} FORMAT JSON"
 		return sql, params, nil
 	default:
 		return "", nil, fmt.Errorf("clickhouse: unknown query class %q", q.Class)

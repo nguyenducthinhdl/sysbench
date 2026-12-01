@@ -56,7 +56,8 @@ func NewLoki(endpoint, user, pass string) (*Loki, error) {
 		endpoint: endpoint,
 		user:     user,
 		pass:     pass,
-		client:   newClient(60 * time.Second),
+		// count_over_time over multi-million preloads can exceed 60s.
+		client: newClient(180 * time.Second),
 	}, nil
 }
 
@@ -279,12 +280,11 @@ func lokiQuery(q Query) (string, string, error) {
 		if q.From.IsZero() || !q.From.Before(q.To) {
 			return "", "", fmt.Errorf("loki: aggregation window is empty")
 		}
-		secs := int(q.To.Sub(q.From).Seconds() + 0.999)
-		if secs < 1 {
-			secs = 1
-		}
+		// Preload lines are stamped at wall-clock time, so a multi-day range
+		// is enough. Grouping by structured-metadata uuid approximates
+		// count(distinct uuid); Loki has no uniqExact equivalent.
 		eval = q.To.UTC().Format(time.RFC3339Nano)
-		logql := fmt.Sprintf(`sum(bytes_over_time({job="%s"}[%ds]))`, lokiJob, secs)
+		logql := fmt.Sprintf(`count(sum by (uuid) (count_over_time({job="%s"}[48h])))`, lokiJob)
 		return logql, eval, nil
 	default:
 		return "", "", fmt.Errorf("loki: unknown query class %q", q.Class)
@@ -294,14 +294,37 @@ func lokiQuery(q Query) (string, string, error) {
 }
 
 // Stored is the number of lines Loki has for the syscon-bench job.
-// An empty index is zero.
+// An empty index is zero. Preload stamps lines at wall-clock time, so a
+// short window is enough and avoids a 24-shard fan-out. Large preloads can
+// make Loki drop the HTTP response under memory pressure; a few retries
+// usually succeed once the querier finishes.
 func (l *Loki) Stored(ctx context.Context) (int64, error) {
+	var last error
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			case <-time.After(3 * time.Second):
+			}
+		}
+		n, err := l.storedOnce(ctx)
+		if err == nil {
+			return n, nil
+		}
+		last = err
+	}
+	return 0, last
+}
+
+func (l *Loki) storedOnce(ctx context.Context) (int64, error) {
 	u, err := endpointURL(l.endpoint, "/loki/api/v1/query")
 	if err != nil {
 		return 0, fmt.Errorf("loki: endpoint: %w", err)
 	}
 	vals := u.Query()
-	vals.Set("query", `sum(count_over_time({job="syscon-bench"}[24h]))`)
+	// Preload uses now-nanos; live hours also write "now". 2h covers both.
+	vals.Set("query", `sum(count_over_time({job="syscon-bench"}[2h]))`)
 	u.RawQuery = vals.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {

@@ -27,8 +27,9 @@ metrics push. See [contract.md](contract.md) sections 2, 4, 5, 6, 7, and 8.
 ## What stays
 
 `query_rate` is queries per minute. The query mix is 25% full-text, 25%
-exact, 25% filter, and 25% aggregation. Aggregation sums `message`
-lengths in the last 60 seconds.
+exact, 25% filter, and 25% aggregation. Aggregation is `count(distinct uuid)`
+over a wide window that covers the preload (replacing the earlier
+`sum(length(message))` over 60 seconds).
 
 Full-text does not search the most frequent tokens. After 1000 accepted
 events, a token seen in more than 1% of events is skipped. The token used is
@@ -166,6 +167,9 @@ queries, one timeline per case. That report is the phase exit. The phase
 does not tune the engines.
 
 ## Mac orchestrator
+
+Setup, SSH, env vars, VM01 detached runs, and slide PNG export:
+[phase3-setup-benchmark.md](phase3-setup-benchmark.md).
 
 [../deploy/phase3/run-matrix.sh](../deploy/phase3/run-matrix.sh) runs on the
 laptop. It SSHs to the VM and runs the steps above. It starts one engine.

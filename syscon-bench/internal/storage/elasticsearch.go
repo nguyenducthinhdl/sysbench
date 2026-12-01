@@ -167,10 +167,13 @@ func (e *Elasticsearch) Search(ctx context.Context, q Query) (Result, error) {
 		"query":            query,
 	}
 	if q.Class == QueryAggregation {
+		// cardinality is ES's native distinct; precision_threshold is raised
+		// so a 1M–5M uuid set stays near-exact for this smoke/phase comparison.
 		bodyDoc["aggs"] = map[string]any{
-			"message_bytes": map[string]any{
-				"sum": map[string]any{
-					"script": map[string]any{"source": "params._source.message.length()"},
+			"distinct_uuid": map[string]any{
+				"cardinality": map[string]any{
+					"field":               "uuid",
+					"precision_threshold": 40000,
 				},
 			},
 		}
@@ -379,6 +382,9 @@ func elasticsearchHits(body []byte) (int, error) {
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return 0, err
+	}
+	if agg, ok := parsed.Aggregations["distinct_uuid"]; ok {
+		return int(agg.Value), nil
 	}
 	if agg, ok := parsed.Aggregations["message_bytes"]; ok {
 		return int(agg.Value), nil

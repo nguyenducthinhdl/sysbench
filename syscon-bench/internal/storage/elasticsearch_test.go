@@ -100,7 +100,7 @@ func TestElasticsearchPushAndSearch(t *testing.T) {
 	if !strings.Contains(searches[2], `"@timestamp"`) || !strings.Contains(searches[2], `"gte"`) {
 		t.Fatalf("filter %s", searches[2])
 	}
-	if !strings.Contains(searches[3], `"message_bytes"`) || !strings.Contains(searches[3], "message.length()") {
+	if !strings.Contains(searches[3], `"distinct_uuid"`) || !strings.Contains(searches[3], `"cardinality"`) {
 		t.Fatalf("aggregation %s", searches[3])
 	}
 }
