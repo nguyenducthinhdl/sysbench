@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Benchmark architecture figure</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    background: transparent;
+    font-family: "SF Pro Display", "Helvetica Neue", Arial, sans-serif;
+    color: #1a222c;
+  }
+  .figure {
+    width: 1400px;
+    padding: 28px;
+    background: #ffffff;
+    border-radius: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .flow {
+    display: grid;
+    grid-template-columns: 1fr 48px 1.05fr 48px 0.75fr;
+    gap: 0;
+    align-items: stretch;
+  }
+  .box {
+    border: 1.5px solid #d5dde6;
+    border-radius: 12px;
+    padding: 14px 16px;
+    background: #f7f9fb;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    justify-content: center;
+  }
+  .box.primary {
+    background: #eef5fb;
+    border-color: #8bb4d9;
+  }
+  .role {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #3d7eb5;
+  }
+  .name { font-size: 18px; font-weight: 700; color: #15202b; }
+  .detail { font-size: 13px; color: #5a6b7a; line-height: 1.35; }
+  .stack {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .chip {
+    font-size: 13px;
+    font-weight: 650;
+    padding: 8px 10px;
+    background: #fff;
+    border: 1px solid #d5dde6;
+    border-radius: 8px;
+    color: #15202b;
+  }
+  .chip span {
+    display: block;
+    margin-top: 1px;
+    font-size: 11px;
+    font-weight: 400;
+    color: #5a6b7a;
+  }
+  .arrow {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    color: #3d7eb5;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .arrow .line { font-size: 22px; line-height: 1; }
+  .grid3 {
+    display: grid;
+    grid-template-columns: 1.45fr 0.8fr 0.85fr;
+    gap: 12px;
+  }
+  .panel {
+    border: 1.5px solid #d5dde6;
+    border-radius: 12px;
+    padding: 12px 14px;
+    background: #fff;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .size-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 6px;
+  }
+  .size {
+    padding: 8px 9px;
+    background: #f7f9fb;
+    border: 1px solid #e1e7ee;
+    border-radius: 8px;
+  }
+  .size b { display: block; font-size: 12px; color: #15202b; margin-bottom: 2px; }
+  .size span { font-size: 11px; color: #5a6b7a; line-height: 1.25; }
+  .fields { display: flex; flex-wrap: wrap; gap: 4px; }
+  .field {
+    font-size: 10px;
+    color: #5a6b7a;
+    padding: 2px 7px;
+    border: 1px solid #d5dde6;
+    border-radius: 999px;
+    background: #f7f9fb;
+  }
+  .formats { display: flex; flex-direction: column; gap: 5px; }
+  .fmt {
+    display: grid;
+    grid-template-columns: 78px 36px 1fr;
+    gap: 6px;
+    align-items: center;
+    padding: 6px 8px;
+    background: #f7f9fb;
+    border: 1px solid #e1e7ee;
+    border-radius: 7px;
+  }
+  .fmt .id { font-size: 12px; font-weight: 700; color: #15202b; }
+  .fmt .share { font-size: 11px; color: #3d7eb5; font-weight: 700; }
+  .fmt .ex {
+    font-family: "SF Mono", Menlo, Consolas, monospace;
+    font-size: 10.5px;
+    color: #5a6b7a;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .list li {
+    padding: 9px 10px;
+    background: #f7f9fb;
+    border: 1px solid #e1e7ee;
+    border-radius: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .list li b { font-size: 13px; color: #15202b; }
+  .list li span { font-size: 11.5px; color: #5a6b7a; line-height: 1.3; }
+</style>
+</head>
+<body>
+  <div class="figure" id="figure">
+    <div class="flow">
+      <div class="box primary">
+        <div class="role">Client</div>
+        <div class="name">Log generator</div>
+        <div class="detail">~1000 mock instances emit realistic logs at a controlled rate, then run the query mix. Prometheus scrapes ingest, latency, CPU, and memory.</div>
+      </div>
+      <div class="arrow"><div>ingest</div><div class="line">→</div><div>queries</div></div>
+      <div class="box">
+        <div class="role">Storage · one at a time</div>
+        <div class="stack">
+          <div class="chip">ClickHouse<span>columnar</span></div>
+          <div class="chip">Elasticsearch<span>search index</span></div>
+          <div class="chip">Loki<span>label logs</span></div>
+          <div class="chip">VictoriaLogs<span>log store</span></div>
+        </div>
+      </div>
+      <div class="arrow"><div>metrics</div><div class="line">←</div><div>report</div></div>
+      <div class="box">
+        <div class="role">Result</div>
+        <div class="name">Compare</div>
+        <div class="detail">Latency · CPU · mem<br/>Disk · ingest rate<br/>Steady + spikes</div>
+      </div>
+    </div>
+
+    <div class="grid3">
+      <div class="panel">
+        <div class="role">Event log · patterns + size</div>
+        <div class="name">Log lines</div>
+        <div class="fields">
+          <span class="field">message</span><span class="field">service</span><span class="field">severity</span>
+          <span class="field">uuid</span><span class="field">trace-id</span><span class="field">time</span><span class="field">status-code</span>
+        </div>
+        <div class="size-row">
+          <div class="size"><b>100 B → 200 KB</b><span>uniform message length</span></div>
+          <div class="size"><b>Pad / truncate</b><span>keep service + severity</span></div>
+          <div class="size"><b>~561 B avg</b><span>full event on the wire</span></div>
+        </div>
+        <div class="formats">
+          <div class="fmt"><div class="id">json</div><div class="share">60%</div><div class="ex">{"sev":"info","service":"checkout","component":"api","msg":"request completed"}</div></div>
+          <div class="fmt"><div class="id">access</div><div class="share">10%</div><div class="ex">10.0.0.10 - checkout info [02/Nov/2026:11:24:00 +0000] "GET /v1/checkout HTTP/1.1" 200</div></div>
+          <div class="fmt"><div class="id">text</div><div class="share">10%</div><div class="ex">checkout info request completed component api</div></div>
+          <div class="fmt"><div class="id">logfmt</div><div class="share">10%</div><div class="ex">service=checkout component=api severity=info status=200 msg="request completed"</div></div>
+          <div class="fmt"><div class="id">stacktrace</div><div class="share">5%</div><div class="ex">checkout info exception timeout ↵ at checkout.api.Worker.run(Worker.java:42)</div></div>
+          <div class="fmt"><div class="id">audit</div><div class="share">5%</div><div class="ex">audit checkout info service=checkout actor=instance-0000 action=access result=200</div></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="role">Scenarios</div>
+        <div class="name">Traffic shapes</div>
+        <ul class="list">
+          <li><b>Steady</b><span>~20 events/s + 20 q/s constant</span></li>
+          <li><b>Spikes</b><span>base 20/s, bursts ~200/s</span></li>
+          <li><b>Preload</b><span>same JSONL before each case</span></li>
+        </ul>
+      </div>
+
+      <div class="panel">
+        <div class="role">Query kinds · 25% each</div>
+        <div class="name">Search mix</div>
+        <ul class="list">
+          <li><b>Full-text</b><span>token from message</span></li>
+          <li><b>Exact</b><span>field = value</span></li>
+          <li><b>Filter</b><span>time + field window</span></li>
+          <li><b>Aggregation</b><span>count(distinct uuid)</span></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

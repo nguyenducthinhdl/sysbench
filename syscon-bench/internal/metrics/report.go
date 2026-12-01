@@ -34,6 +34,8 @@ type Report struct {
 	DiskSet        bool
 	DiskPreloadSet bool
 	DiskBeforeSet  bool
+	// Note is an optional caveat under the preload row (e.g. count estimated).
+	Note string
 }
 
 type sample struct {
@@ -136,6 +138,9 @@ func AppendReport(ctx context.Context, path string, rep Report) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n## %s / %s\n\n", rep.Engine, rep.Scenario)
 	fmt.Fprintf(&b, "- Preload rows: %d\n", rep.Rows)
+	if strings.TrimSpace(rep.Note) != "" {
+		fmt.Fprintf(&b, "- Note: %s\n", strings.TrimSpace(rep.Note))
+	}
 	fmt.Fprintf(&b, "- Window: %s to %s\n", rep.Start.UTC().Format(time.RFC3339), rep.End.UTC().Format(time.RFC3339))
 	for _, name := range []string{"ingest (events/s)", "query avg (ms)", "query avg full-text (ms)", "query avg exact (ms)", "query avg filter (ms)", "query avg aggregation (ms)", "query p95 (ms)", "query p99 (ms)", "query p99 full-text (ms)", "query p99 exact (ms)", "query p99 filter (ms)", "query p99 aggregation (ms)", "Peak Used Mem (bytes)", "CPU Usage (cores)", "After Preload Disk size (bytes)", "Disk Storage (bytes)", "Disk added (bytes)"} {
 		fmt.Fprintf(&b, "- %s: %s\n", name, values[name])

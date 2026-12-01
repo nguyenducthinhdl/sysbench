@@ -36,7 +36,7 @@ Get from survey: https://docs.google.com/spreadsheets/d/1eNMPQrv7KRI6Jv5Mj-81oru
 - Full-text search: 25%
 - Exact-Match: Filtering by service, time, severity, status, or other fields: 25%
 - Filtering by service, time, severity, status, or other fields: 25%
-- Aggregation: sum of message lengths in the last 60 seconds: 25%
+- Aggregation: count(distinct uuid) over the preload window: 25%
 
 ## Scenario clock
 

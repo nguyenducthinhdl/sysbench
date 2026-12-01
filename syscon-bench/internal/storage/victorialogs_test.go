@@ -109,7 +109,7 @@ func TestVictoriaLogsPushAndSearch(t *testing.T) {
 	if !strings.Contains(forms[2].Get("query"), `"service":="checkout"`) || forms[2].Get("start") == "" || forms[2].Get("end") == "" {
 		t.Fatalf("filter %+v", forms[2])
 	}
-	if forms[3].Get("query") != "* | stats sum(len(message)) as hits" || forms[3].Get("start") == "" || forms[3].Get("end") == "" {
+	if forms[3].Get("query") != "* | stats count_uniq(uuid) as hits" || forms[3].Get("start") == "" || forms[3].Get("end") == "" {
 		t.Fatalf("aggregation %+v", forms[3])
 	}
 }

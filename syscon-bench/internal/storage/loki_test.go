@@ -111,7 +111,7 @@ func TestLokiPushAndSearch(t *testing.T) {
 	if !strings.Contains(queries[2], `service="checkout"`) || !strings.Contains(queries[2], "[60s]") || eval == "" {
 		t.Fatalf("filter %s time %s", queries[2], eval)
 	}
-	if !strings.Contains(queries[3], "bytes_over_time") || !strings.Contains(queries[3], "sum(") {
+	if !strings.Contains(queries[3], "sum by (uuid)") || !strings.Contains(queries[3], "count(") {
 		t.Fatalf("aggregation %s", queries[3])
 	}
 }

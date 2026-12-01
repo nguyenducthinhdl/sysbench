@@ -382,7 +382,7 @@ func cmdPreload(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if *filePath != "" {
-		got, err := generate.PreloadFile(ctx, engine, counter.Stored, *filePath, *batch, *rows, 60*time.Second, nil)
+		got, err := generate.PreloadFile(ctx, engine, counter.Stored, *filePath, *batch, *rows, 5*time.Minute, nil)
 		if err != nil {
 			fmt.Printf("rows=%d\n", got)
 			return err
@@ -432,6 +432,7 @@ func cmdReport(args []string) error {
 	diskUsed := fs.Int64("disk-used", -1, "du -sb of the engine data directory after the hour")
 	diskPreload := fs.Int64("disk-preload", -1, "du -sb of the engine data directory after preload")
 	diskBefore := fs.Int64("disk-before", -1, "du -sb of the engine data directory before preload")
+	note := fs.String("note", "", "optional caveat under Preload rows")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(os.Stdout, usageText)
@@ -456,6 +457,7 @@ func cmdReport(args []string) error {
 		DiskSet:        *diskUsed >= 0,
 		DiskPreloadSet: *diskPreload >= 0,
 		DiskBeforeSet:  *diskBefore >= 0,
+		Note:           *note,
 	}
 	if *start > 0 {
 		rep.Start = time.Unix(*start, 0).UTC()

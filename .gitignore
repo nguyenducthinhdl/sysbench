@@ -29,5 +29,7 @@ syscon-bench/data/preload-5m.jsonl
 
 .DS_Store
 **/.DS_Store
-syscon-bench/docs/phase3-png/chrome.log
-results/*.log
+
+# Local run logs and Finder duplicates. Tracked example logs stay in the index.
+*.log
+* copy*

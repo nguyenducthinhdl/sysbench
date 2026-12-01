@@ -205,7 +205,7 @@ func makeQuery(rng *rand.Rand, class storage.QueryClass, snap snapshot, runStart
 			To:      to,
 		}, true
 	case storage.QueryAggregation:
-		from, to := filterWindow(now, runStart, snap.first)
+		from, to := distinctWindow(now)
 		return storage.Query{
 			Class:   storage.QueryAggregation,
 			Service: snap.service,
@@ -244,6 +244,14 @@ func filterWindow(now, runStart, first time.Time) (time.Time, time.Time) {
 	return from.UTC(), now.UTC()
 }
 
+// distinctWindow covers the checked-in preload (stamped 2026-01-01) and live
+// events. Loki rewrites preload times to "now", so adapters may narrow the
+// range; CH/ES/VL need the wide lower bound.
+func distinctWindow(now time.Time) (time.Time, time.Time) {
+	from := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	return from, now.UTC().Add(time.Hour)
+}
+
 func describe(q storage.Query) string {
 	switch q.Class {
 	case storage.QueryFullText:
@@ -254,7 +262,7 @@ func describe(q storage.Query) string {
 			q.From.UTC().Format(time.RFC3339Nano),
 			q.To.UTC().Format(time.RFC3339Nano))
 	case storage.QueryAggregation:
-		return fmt.Sprintf("sum=length(message) from=%s to=%s",
+		return fmt.Sprintf("count_distinct=uuid from=%s to=%s",
 			q.From.UTC().Format(time.RFC3339Nano),
 			q.To.UTC().Format(time.RFC3339Nano))
 	default:
