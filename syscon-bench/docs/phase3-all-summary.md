@@ -1,12 +1,14 @@
 # Phase 3 — benchmarking summary
 
-ClickHouse, Elasticsearch, Loki, and VictoriaLogs. One engine at a time. Steady is 20 events/s. Spikes keep that base and raise two 10-minute windows to 200 events/s. Queries are 20/s: 25% full-text, 25% exact, 25% filter, 25% aggregation.
+ClickHouse, Elasticsearch, Loki, and VictoriaLogs. One engine at a time. Steady is 20 events/s. Spikes keep that base and raise two 10-minute windows to 200 events/s. Queries are 20/s: 25% token search, 25% exact, 25% filter, 25% aggregation.
+
+Guardrail: only Elasticsearch has full-text, an inverted index on `message` (`match_only_text`, read with a `term` query). The client still sends that class to every engine under the label `fulltext`. ClickHouse runs `hasToken` on a column skip index, Loki runs a substring filter (`|=`), and VictoriaLogs runs a word filter. In the tables that class is token search. The full-text numbers are the Elasticsearch cells.
 
 ## Result
 
 Query p99 is the client histogram over the hour, in milliseconds. ClickHouse and Elasticsearch are the 5,000,000-row hours on VM02. Loki is the 1,000,000-row hour on VM03. VictoriaLogs has both.
 
-| Engine | Preload | Steady | Spikes | Full-text | Exact | Filter |
+| Engine | Preload | Steady | Spikes | Token search | Exact | Filter |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | ClickHouse | 5,000,000 | 94.8 | 94.9 | 37.9 / 41.4 | 99.9 / 123.4 | 24.5 / 24.6 |
 | Elasticsearch | 5,000,000 | 75.0 | 99.6 | 92.4 / 160.5 | 75.3 / 99.6 | 7.0 / 19.8 |
@@ -14,7 +16,7 @@ Query p99 is the client histogram over the hour, in milliseconds. ClickHouse and
 | VictoriaLogs | 5,000,000 | 373 | 477 | 496 / 819 | 345 / 462 | 99.0 / 225 |
 | VictoriaLogs | 1,000,000 | 74.7 | 99.6 | 92.1 / 161.3 | 75.5 / 99.6 | 7.6 / 19.6 |
 
-Full-text, exact, and filter are steady / spikes.
+Token search, exact, and filter are steady / spikes. The Elasticsearch token-search cells are the full-text numbers.
 
 Hour aggregation p99, `sum(length(message))` over 60 seconds, same runs:
 
@@ -49,7 +51,7 @@ Peak CPU is cores. Peak memory is process resident memory; Elasticsearch is JVM 
 
 ClickHouse spikes at 5,000,000 rows with `async_insert`:
 
-| Mode | p99 | Full-text | Exact | Filter | CPU | Mem | Disk |
+| Mode | p99 | Token search | Exact | Filter | CPU | Mem | Disk |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | sync | 94.9 ms | 41.4 ms | 123.4 ms | 24.6 ms | 0.67 | 1.32 GB | 2.00 GB |
 | async_insert | 92.8 ms | 33.8 ms | 99.1 ms | 23.6 ms | 1.02 | 1.48 GB | 2.02 GB |
@@ -89,8 +91,8 @@ The generator on VM01 emits the logs and runs the query mix. One storage engine 
 
 | Engine | Layout used in the bench |
 | --- | --- |
-| ClickHouse | Columnar MergeTree. Order `(service, time, uuid)`. Token index on `message`. |
-| Elasticsearch | `logsdb` data stream. Keyword fields. `match_only_text` on `message`. |
+| ClickHouse | Columnar MergeTree. Order `(service, time, uuid)`. `hasToken` skip index on `message`. |
+| Elasticsearch | `logsdb` data stream. Keyword fields. Full-text inverted index on `message` (`match_only_text`). |
 | Loki | Labels `job`, `service`, `severity`, `component`. |
 | VictoriaLogs | Stream fields `service`, `component`, `log-severity`. |
 
@@ -165,9 +167,9 @@ Runner: [deploy/phase3/run-matrix.sh](../deploy/phase3/run-matrix.sh). Detached 
 
 Both hours are 5,000,000 preload rows on VM02, default settings, same file and same query mix.
 
-ClickHouse stores each field as a MergeTree column. Low-cardinality strings (`host-name`, `log-severity`, `component`, `version`, `service`, `group-id`, `external-*`) use `LowCardinality`. The table is partitioned by day and ordered by `(service, time, uuid)`. `message` has a text index, tokenizer `splitByNonAlpha`, which is what `hasToken` reads.
+ClickHouse stores each field as a MergeTree column. Low-cardinality strings (`host-name`, `log-severity`, `component`, `version`, `service`, `group-id`, `external-*`) use `LowCardinality`. The table is partitioned by day and ordered by `(service, time, uuid)`. `message` has a `hasToken` skip index (`splitByNonAlpha`).
 
-Elasticsearch `logsdb` stores the stream sorted by `host.name`, then `@timestamp` descending. Field values sit in keyword, integer, and date columns. `message` is `match_only_text` with a pattern tokenizer that splits on non-alphanumeric characters. One shard, zero replicas, refresh 1 second.
+Elasticsearch `logsdb` stores the stream sorted by `host.name`, then `@timestamp` descending. Field values sit in keyword, integer, and date columns. `message` is the full-text field: `match_only_text`, pattern tokenizer on non-alphanumeric characters, read with a `term` query. One shard, zero replicas, refresh 1 second.
 
 | | ClickHouse | Elasticsearch |
 | --- | ---: | ---: |
@@ -175,7 +177,7 @@ Elasticsearch `logsdb` stores the stream sorted by `host.name`, then `@timestamp
 | Spikes query avg | 28.9 ms | 18.1 ms |
 | Steady p99 | 94.8 ms | 75.0 ms |
 | Spikes p99 | 94.9 ms | 99.6 ms |
-| Full-text p99, steady / spikes | 37.9 / 41.4 ms | 92.4 / 160.5 ms |
+| Token search p99, steady / spikes | 37.9 / 41.4 ms (`hasToken`) | 92.4 / 160.5 ms (full-text) |
 | Exact p99, steady / spikes | 99.9 / 123.4 ms | 75.3 / 99.6 ms |
 | Filter p99, steady / spikes | 24.5 / 24.6 ms | 7.0 / 19.8 ms |
 | Hour aggregation p99, steady / spikes | 24.7 / 37.4 ms | 42.3 / 108.5 ms |
@@ -186,7 +188,7 @@ Elasticsearch `logsdb` stores the stream sorted by `host.name`, then `@timestamp
 | Steady disk | 1.70 GB | 1.48 GB |
 | Spikes disk | 2.00 GB | 1.54 GB |
 
-Full-text and filter p99 on ClickHouse stay flat when ingest goes from 20/s to 200/s (41 ms and 25 ms). Exact match is the slow class there (123 ms on spikes); the sort key is `service`, `time`, `uuid`. Elasticsearch filter p99 is the lower of the two (7.0 ms steady, 19.8 ms spikes), and steady overall p99 is 75.0 ms against ClickHouse 94.8 ms. Full-text p99 on Elasticsearch is higher and moves with the spike, 92.4 ms to 160.5 ms. Distinct-count p99 is lower on ClickHouse `uniq` than on Elasticsearch `cardinality` (99.3 ms vs 242 ms at 1,000,000 rows). Elasticsearch holds about half the RAM (0.66 GB vs 1.32 GB) and a smaller data directory after spikes (1.54 GB vs 2.00 GB).
+ClickHouse `hasToken` p99 stays at 41.4 ms on spikes, and filter p99 stays at 24.6 ms. Exact match is the slow ClickHouse class (123.4 ms on spikes); the sort key is `service`, `time`, `uuid`. Elasticsearch full-text p99 is 92.4 ms steady and 160.5 ms on spikes. Elasticsearch filter p99 is 7.0 ms steady and 19.8 ms on spikes. Steady overall p99 is 75.0 ms on Elasticsearch and 94.8 ms on ClickHouse. Distinct-count p99 at 1,000,000 rows is 99.3 ms for ClickHouse `uniq` and 242 ms for Elasticsearch `cardinality`. Spikes memory is 1.32 GB on ClickHouse and 0.66 GB on Elasticsearch. Spikes disk is 2.00 GB on ClickHouse and 1.54 GB on Elasticsearch.
 
 - ClickHouse table: [internal/storage/clickhouse.go](../internal/storage/clickhouse.go)
 - Elasticsearch `logsdb` template: [internal/storage/elasticsearch.go](../internal/storage/elasticsearch.go)
