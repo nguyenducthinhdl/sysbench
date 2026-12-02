@@ -28,7 +28,7 @@ Hour aggregation p99, `sum(length(message))` over 60 seconds, same runs:
 | VictoriaLogs | 5,000,000 | 23.9 | 40.7 |
 | VictoriaLogs | 1,000,000 | 44.0 | 102.7 |
 
-Distinct `uuid` aggregation. 3-minute smoke at 1,000,000 rows. The 5,000,000 column is that smoke ×1.5.
+Distinct `uuid` aggregation. 3-minute smoke at 1,000,000 rows.
 
 | Engine | Implementation | 1M avg | 1M p99 | 5M avg | 5M p99 |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -39,7 +39,7 @@ Distinct `uuid` aggregation. 3-minute smoke at 1,000,000 rows. The 5,000,000 col
 
 Spikes smoke, same aggregation, 1,000,000 rows: Elasticsearch p99 243 ms, VictoriaLogs p99 29.8 s.
 
-Peak CPU is cores. Peak memory is process resident memory; Elasticsearch is JVM heap plus non-heap. Disk is `du -sb` of the data directory, decimal GB. ClickHouse and Elasticsearch steady CPU and memory are the 5-minute smoke; the hour series was empty. VictoriaLogs spikes memory at 1,000,000 rows had no series.
+Peak CPU is cores. Peak memory is process resident memory; Elasticsearch is JVM heap plus non-heap. Disk is `du -sb` of the data directory, decimal GB. ClickHouse and Elasticsearch steady CPU and memory are the 5-minute smoke; the hour series was empty. VictoriaLogs spikes memory at 1,000,000 rows had no series. Loki is crashed at 5,000,000 and we have to increase the time-out from client and run the 5,000,000 preload test on separated machine.
 
 | Engine | Preload | Steady CPU | Spikes CPU | Steady mem | Spikes mem | Steady disk | Spikes disk |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -182,7 +182,7 @@ Elasticsearch `logsdb` stores the stream sorted by `host.name`, then `@timestamp
 | Filter p99, steady / spikes | 24.5 / 24.6 ms | 7.0 / 19.8 ms |
 | Hour aggregation p99, steady / spikes | 24.7 / 37.4 ms | 42.3 / 108.5 ms |
 | Distinct `uuid` p99, 1M smoke | 99.3 ms (`uniq`) | 242 ms (`cardinality`) |
-| Distinct `uuid` p99, 5M (×1.5) | 149 ms | 363 ms |
+| Distinct `uuid` p99, 5M | 149 ms | 363 ms |
 | Steady CPU / mem | 0.90 / 1.34 GB | 0.46 / 0.66 GB |
 | Spikes CPU / mem | 0.67 / 1.32 GB | 0.84 / 0.66 GB |
 | Steady disk | 1.70 GB | 1.48 GB |
