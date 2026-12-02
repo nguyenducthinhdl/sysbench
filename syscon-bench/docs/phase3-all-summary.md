@@ -147,9 +147,9 @@ Three Ubuntu VMs on `192.168.100.0/24`. SSH port 2222, user `thinhnd`. One engin
 
 | Host | Address | Role | Size used in the later hours |
 | --- | --- | --- | --- |
-| VM01 | 192.168.100.20 | Generator, Prometheus, Grafana | 4 CPU, 16 GB, 56 GB disk |
-| VM02 | 192.168.100.21 | ClickHouse or Loki | 16 CPU, 31 GB, 56 GB disk |
-| VM03 | 192.168.100.22 | Elasticsearch or VictoriaLogs | 4 CPU, 16 GB, 56 GB disk |
+| VM01 | 192.168.100.20 | Generator, Prometheus, Grafana | 16 CPU, 32 GB, 56 GB disk |
+| VM02 | 192.168.100.21 | ClickHouse or Loki | 16 CPU, 32 GB, 56 GB disk |
+| VM03 | 192.168.100.22 | Elasticsearch or VictoriaLogs | 16 CPU, 32 GB, 56 GB disk |
 
 | Engine | Endpoint |
 | --- | --- |
